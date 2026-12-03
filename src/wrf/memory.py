@@ -72,8 +72,8 @@ def interplevel_uvw(u, v, w, z, levels, *, out=None, block_rows=16):
     Inputs are single (level, y, x) grids. Result buffers have shape
     (len(levels), y, x) and each wind component's dtype. Optional caller-owned
     buffers avoid copying complete profiles. Missing results are NaN, matching
-    a filled interplevel result. Existing endpoint comparisons, the top-down
-    search order (including inversions), and float64 weights are unchanged.
+    a filled interplevel result. The top-down search returns a native sample
+    at an exact model level and uses float64 weights between levels.
     """
     arrays, block_rows = _volumes((u, v, w, z), block_rows)
     u, v, w, z = arrays

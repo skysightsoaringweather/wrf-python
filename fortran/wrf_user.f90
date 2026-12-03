@@ -80,7 +80,6 @@ SUBROUTINE DINTERP3DZ(data3d, out2d, zdata, levels, nx, ny, nz, nlev, missingval
 ! NCLEND
 
     INTEGER :: i,j,kp,ip,im,lev
-    LOGICAL :: dointerp
     REAL(KIND=8) :: w1,w2,desiredloc
 
     ! does vertical coordinate increase or decrease with increasing k?
@@ -93,25 +92,28 @@ SUBROUTINE DINTERP3DZ(data3d, out2d, zdata, levels, nx, ny, nz, nlev, missingval
         im = 0
     END IF
 
-    !$OMP PARALLEL DO COLLAPSE(3) PRIVATE(i,j,lev,kp,dointerp,w1,w2,desiredloc) &
+    !$OMP PARALLEL DO COLLAPSE(3) PRIVATE(i,j,lev,kp,w1,w2,desiredloc) &
     !$OMP FIRSTPRIVATE(ip,im) SCHEDULE(runtime)
     DO lev = 1,nlev
         DO i = 1,nx
             DO j = 1,ny
                 ! Initialize to missing.  Was initially hard-coded to -999999.
                 out2d(i,j,lev) = missingval
-                dointerp = .FALSE.
-                kp = nz
+                IF (nz < 2) CYCLE
                 desiredloc = levels(lev)
 
-                DO WHILE ((.NOT. dointerp) .AND. (kp >= 2))
-                    IF (((zdata(i,j,kp-im) < desiredloc) .AND. (zdata(i,j,kp-ip) > desiredloc))) THEN
+                DO kp = nz, 1, -1
+                    IF (zdata(i,j,kp) == desiredloc) THEN
+                        out2d(i,j,lev) = data3d(i,j,kp)
+                        EXIT
+                    END IF
+                    IF (kp == 1) EXIT
+                    IF (zdata(i,j,kp-im) < desiredloc .AND. zdata(i,j,kp-ip) > desiredloc) THEN
                         w2 = (desiredloc - zdata(i,j,kp-im))/(zdata(i,j,kp-ip) - zdata(i,j,kp-im))
                         w1 = 1.D0 - w2
                         out2d(i,j,lev) = w1*data3d(i,j,kp-im) + w2*data3d(i,j,kp-ip)
-                        dointerp = .TRUE.
+                        EXIT
                     END IF
-                    kp = kp - 1
                 END DO
             END DO
         END DO
@@ -140,7 +142,6 @@ SUBROUTINE DINTERP3DZ_2DLEV(data3d, out2d, zdata, levs2d, nx, ny, nz, missingval
 ! NCLEND
 
     INTEGER :: i,j,kp,ip,im
-    LOGICAL :: dointerp
     REAL(KIND=8) :: w1,w2,desiredloc
 
     ! does vertical coordinate increase or decrease with increasing k?
@@ -153,24 +154,27 @@ SUBROUTINE DINTERP3DZ_2DLEV(data3d, out2d, zdata, levs2d, nx, ny, nz, missingval
         im = 0
     END IF
 
-    !$OMP PARALLEL DO COLLAPSE(2) PRIVATE(i,j,kp,dointerp,w1,w2,desiredloc) &
+    !$OMP PARALLEL DO COLLAPSE(2) PRIVATE(i,j,kp,w1,w2,desiredloc) &
     !$OMP FIRSTPRIVATE(ip,im) SCHEDULE(runtime)
     DO i = 1,nx
         DO j = 1,ny
             ! Initialize to missing.  Was initially hard-coded to -999999.
             out2d(i,j) = missingval
-            dointerp = .FALSE.
-            kp = nz
+            IF (nz < 2) CYCLE
             desiredloc = levs2d(i,j)
 
-            DO WHILE ((.NOT. dointerp) .AND. (kp >= 2))
-                IF (((zdata(i,j,kp-im) < desiredloc) .AND. (zdata(i,j,kp-ip) > desiredloc))) THEN
+            DO kp = nz, 1, -1
+                IF (zdata(i,j,kp) == desiredloc) THEN
+                    out2d(i,j) = data3d(i,j,kp)
+                    EXIT
+                END IF
+                IF (kp == 1) EXIT
+                IF (zdata(i,j,kp-im) < desiredloc .AND. zdata(i,j,kp-ip) > desiredloc) THEN
                     w2 = (desiredloc - zdata(i,j,kp-im))/(zdata(i,j,kp-ip) - zdata(i,j,kp-im))
                     w1 = 1.D0 - w2
                     out2d(i,j) = w1*data3d(i,j,kp-im) + w2*data3d(i,j,kp-ip)
-                    dointerp = .TRUE.
+                    EXIT
                 END IF
-                kp = kp - 1
             END DO
         END DO
     END DO
@@ -1048,8 +1052,16 @@ SUBROUTINE DINTERP3DZ_UVW(u,v,w,zdata,levels,uo,vo,wo,nx,ny,nz,nlev,missingval,i
                 uo(i,j,lev)=missingval
                 vo(i,j,lev)=missingval
                 wo(i,j,lev)=missingval
+                IF (nz < 2) CYCLE
                 desiredloc=levels(lev)
-                DO kp=nz,2,-1
+                DO kp=nz,1,-1
+                    IF (zdata(i,j,kp) == desiredloc) THEN
+                        uo(i,j,lev)=u(i,j,kp)
+                        vo(i,j,lev)=v(i,j,kp)
+                        wo(i,j,lev)=w(i,j,kp)
+                        EXIT
+                    END IF
+                    IF (kp == 1) EXIT
                     IF (zdata(i,j,kp-im) < desiredloc .AND. zdata(i,j,kp-ip) > desiredloc) THEN
                         w2=(desiredloc-zdata(i,j,kp-im))/(zdata(i,j,kp-ip)-zdata(i,j,kp-im))
                         w1=1.D0-w2

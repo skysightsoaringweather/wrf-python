@@ -6,7 +6,7 @@ Inputs must be nonempty float32/float64 `(level, y, x)` arrays for one grid with
 
 `wrf.interplevel_uvw(u, v, w, height, levels, out=None, block_rows=16)` shares one bracket search and double-precision interpolation weights across three collocated components. Output is a tuple of `(len(levels), y, x)` arrays, with NaNs for missing values. Supplying three writable output buffers fills them directly, including strided destinations; buffers must not overlap inputs or each other. Each component retains its dtype.
 
-Both kernels preserve their branch's existing scientific behavior. In particular, the `optim` fork includes the upper interpolation endpoint, whereas the NCAR-compatible image branch requires strict inequalities. The combined wind kernel follows the existing `interplevel` in each branch, including reversed grids, top-down searches through inversions, and repeated heights. The separate 2D CAPE parcel search also remains branch-specific.
+The combined wind kernel follows the same top-down search as `interplevel` for reversed grids, inversions and repeated heights. Both return the native sample directly at an exact model level.
 
 Regression commands:
 

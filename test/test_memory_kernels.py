@@ -86,6 +86,27 @@ class MemoryKernelsTest(unittest.TestCase):
                                 self.assertIs(result, dest)
                                 np.testing.assert_array_equal(result, ref)
 
+    def test_exact_model_levels(self):
+        heights = np.broadcast_to(np.array([4500., 5000., 5500.])[:, None, None], (3, 2, 3)).copy()
+        wind = np.broadcast_to(np.array([0.25, 0.5, 0.75])[:, None, None], heights.shape).copy()
+        # A missing neighbor must not contaminate a valid native sample.
+        wind[2, 1, 1] = np.nan
+        levels = [4499., 4500., 4999., 5000., 5001., 5500., 5501.]
+        expected = np.broadcast_to(np.array([np.nan, 0.25, 0.4995, 0.5, 0.5005, 0.75, np.nan])[:, None, None],
+                                   (len(levels), 2, 3)).copy()
+        expected[4:6, 1, 1] = np.nan
+        level_map = np.array([[4500., 5000., 5500.], [4499., 5000., 5501.]])
+        expected_map = np.array([[0.25, 0.5, 0.75], [np.nan, 0.5, np.nan]])
+
+        for order in (slice(None), slice(None, None, -1)):
+            z, w = heights[order], wind[order]
+            result = interplevel(w, z, levels, meta=False)
+            np.testing.assert_allclose(np.ma.filled(result, np.nan), expected)
+            result = interplevel(w, z, level_map, meta=False)
+            np.testing.assert_equal(np.ma.filled(result, np.nan), expected_map)
+            for scale, result in enumerate(interplevel_uvw(w, 2*w, 3*w, z, levels), start=1):
+                np.testing.assert_allclose(result, scale * expected)
+
     def test_wind_single_level_and_rejects_overlapping_outputs(self):
         z = np.ones((1, 2, 3), dtype=np.float32)
         outputs = interplevel_uvw(z, z, z, z, [0, 1, 2])
