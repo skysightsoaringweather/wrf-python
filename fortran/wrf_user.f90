@@ -63,16 +63,18 @@ SUBROUTINE DCOMPUTETK(tk, pressure, theta, nx)
 END SUBROUTINE DCOMPUTETK
 
 
-! The interpolation routines use one vertical order for the whole grid.
-! A masked endpoint or column cannot supply that order.
-INTEGER FUNCTION DINTERP3DZ_DIRECTION(zdata, nx, ny, nz) RESULT(direction)
+! Prefer two distinct model endpoints. With incomplete profiles, use the
+! column spanning the most vertical indices, keeping the first on ties.
+SUBROUTINE DINTERP3DZ_ORDER(zdata, nx, ny, nz, direction, span)
     USE IEEE_ARITHMETIC, ONLY : IEEE_IS_FINITE
     IMPLICIT NONE
     INTEGER, INTENT(IN) :: nx, ny, nz
     REAL(KIND=8), DIMENSION(nx,ny,nz), INTENT(IN) :: zdata
+    INTEGER, INTENT(OUT) :: direction, span
     INTEGER :: i, j, lo, hi
 
     direction = 0
+    span = 0
     DO j = 1,ny
         DO i = 1,nx
             lo = 1
@@ -85,12 +87,22 @@ INTEGER FUNCTION DINTERP3DZ_DIRECTION(zdata, nx, ny, nz) RESULT(direction)
                 IF (IEEE_IS_FINITE(zdata(i,j,hi))) EXIT
                 hi = hi - 1
             END DO
-            IF (lo < hi) THEN
-                direction = MERGE(-1, 1, zdata(i,j,lo) > zdata(i,j,hi))
-                RETURN
-            END IF
+            IF (hi - lo <= span) CYCLE
+            IF (zdata(i,j,lo) == zdata(i,j,hi)) CYCLE
+            direction = MERGE(-1, 1, zdata(i,j,lo) > zdata(i,j,hi))
+            span = hi - lo
+            IF (span == nz - 1) RETURN
         END DO
     END DO
+END SUBROUTINE DINTERP3DZ_ORDER
+
+INTEGER FUNCTION DINTERP3DZ_DIRECTION(zdata, nx, ny, nz) RESULT(direction)
+    IMPLICIT NONE
+    INTEGER, INTENT(IN) :: nx, ny, nz
+    REAL(KIND=8), DIMENSION(nx,ny,nz), INTENT(IN) :: zdata
+    INTEGER :: span
+
+    CALL DINTERP3DZ_ORDER(zdata, nx, ny, nz, direction, span)
 END FUNCTION DINTERP3DZ_DIRECTION
 
 

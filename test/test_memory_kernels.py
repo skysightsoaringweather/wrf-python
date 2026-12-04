@@ -170,6 +170,58 @@ class MemoryKernelsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             interplevel_uvw(z, z, z, z, np.ma.array([5000., 5500.], mask=[False, True]))
 
+    def test_direction_uses_the_widest_distinct_endpoints_across_blocks(self):
+        shape = (6, 3, 2)
+        height = np.broadcast_to(np.array([5750., 5500., 5250., 4750., 4500., 4250.])[:, None, None], shape)
+        wind = (height - 5000.) / 125. + 3.
+        for middle in ([5000., 5000.], [4800., 5100.]):
+            for mask_outer_levels in (False, True):
+                z = np.ma.array(height.copy(), mask=False)
+                if mask_outer_levels:
+                    z.mask[[0, -1], :, :] = True
+                z.mask[:, 0, :] = True
+                z.mask[2:4, 0, :] = False
+                z.data[2:4, 0, :] = np.asarray(middle)[:, None]
+                for order in (slice(None), slice(None, None, -1)):
+                    h, w = z[order], wind[order]
+                    for target in (5000., np.full(shape[1:], 5000.)):
+                        result = interplevel(w, h, target, meta=False)
+                        np.testing.assert_equal(result.filled(np.nan)[1:, :], 3.)
+                    reference = interplevel(w, h, 5000., meta=False).filled(np.nan)
+                    for rows in (1, 2, 16):
+                        for result in interplevel_uvw(w, w, w, h, [5000.], block_rows=rows):
+                            np.testing.assert_equal(result[0], reference)
+
+    def test_integer_fill_uses_exact_equality(self):
+        shape = (3, 2, 3)
+        z = np.broadcast_to(np.array([4500., 5000., 5500.])[:, None, None], shape)
+        plane = np.array([[199999, 200000, 200001], [200002, 199998, 17]], dtype=np.int32)
+        field = np.ma.array(np.broadcast_to(plane, shape), mask=False)
+        field.mask[1, 1, 2] = True
+        expected_mask = np.array([[False, True, False], [False, False, True]])
+        for target in (5000., np.full(shape[1:], 5000.)):
+            result = interplevel(field, z, target, missing=200000, meta=False)
+            self.assertEqual(result.dtype, plane.dtype)
+            np.testing.assert_equal(np.ma.getmaskarray(result), expected_mask)
+            np.testing.assert_equal(result.compressed(), plane[~expected_mask])
+
+    def test_stacked_integer_products_keep_fractional_results(self):
+        shape = (3, 2, 3)
+        z = np.broadcast_to(np.array([4000., 6000., 7000.])[:, None, None], shape)
+        first = np.broadcast_to(np.array([2, 3, 5], dtype=np.int16)[:, None, None], shape)
+        fields = np.ma.array(np.stack((first, first + 3)), mask=False)
+        fields.mask[0, 0, 0, 0] = True
+        for target in (5000., np.full(shape[1:], 5000.)):
+            result = interplevel(fields, z, target, missing=-999., meta=False)
+            self.assertEqual(result.dtype, np.float64)
+            self.assertTrue(result.mask[0, 0, 0])
+            np.testing.assert_equal(result[:, 1, 2].filled(np.nan), [2.5, 5.5])
+            self.assertEqual(result[1, 0, 0], 5.5)
+        # Extra input times keep their existing integer output type.
+        result = interplevel(fields[:, None], z[None], 5000., missing=-999., meta=False)
+        self.assertEqual(result.dtype, fields.dtype)
+        np.testing.assert_equal(result[:, 1, 2].filled(-999), [2, 5])
+
     def test_top_down_crossing_precedes_lower_exact_height(self):
         def grid(values):
             return np.broadcast_to(np.array(values)[:, None, None], (len(values), 2, 3)).copy()

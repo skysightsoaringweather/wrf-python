@@ -105,25 +105,36 @@ def interplevel(field3d, vert, desiredlev, missing=default_fill(np.float64),
     else:
         levsare2d = _desiredlev.ndim >= 2
 
-    # Keep missing results representable until the integer output mask exists.
     field_dtype = field3d.dtype
     integral = field_dtype.kind in "biu"
+    kernel_missing = missing
     if integral:
+        # Carry missingness independently of the integer values until casting.
         field3d = field3d.astype(np.float64)
+        kernel_missing = np.nan
 
     if not levsare2d:
-        result = _interpz3d(field3d, vert, _desiredlev, missing)
+        result = _interpz3d(field3d, vert, _desiredlev, kernel_missing)
     else:
-        result = _interpz3d_lev2d(field3d, vert, _desiredlev, missing)
+        result = _interpz3d_lev2d(field3d, vert, _desiredlev, kernel_missing)
 
-    if np.isnan(missing):
+    if integral:
+        mask = np.isnan(result)
+        fill = missing
+        # interplevel_left_iter retains float64 for products on a single grid.
+        single_grid_products = vert.ndim == 3 and field3d.ndim == 4
+        if not single_grid_products:
+            result[mask] = 0
+            result = result.astype(field_dtype)
+            bounds = (0, 1) if field_dtype.kind == "b" else (np.iinfo(field_dtype).min, np.iinfo(field_dtype).max)
+            if not bounds[0] <= missing <= bounds[1]:
+                fill = default_fill(field_dtype)
+        mask |= result == missing
+        masked = ma.array(result, mask=mask, fill_value=fill)
+    elif np.isnan(missing):
         masked = ma.array(result, mask=np.isnan(result), fill_value=missing)
     else:
         masked = ma.masked_values(result, missing)
-    if integral:
-        bounds = (0, 1) if field_dtype.kind == "b" else (np.iinfo(field_dtype).min, np.iinfo(field_dtype).max)
-        fill = missing if bounds[0] <= missing <= bounds[1] else default_fill(field_dtype)
-        masked = ma.array(masked.filled(0).astype(field_dtype), mask=masked.mask, fill_value=fill)
 
     if not meta:
         if squeeze:

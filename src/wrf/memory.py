@@ -5,7 +5,7 @@ import threading
 
 import numpy as np
 
-from ._wrffortran import dcapemax3d, dinterp3dz_direction, dinterp3dz_uvw
+from ._wrffortran import dcapemax3d, dinterp3dz_order, dinterp3dz_uvw
 from .constants import Constants, default_fill
 from .extension import DiagnosticError
 from .util import psafilepath, npbytes_to_str
@@ -66,6 +66,20 @@ def cape_3d_max(pres_hpa, tkel, qv, height, *, block_rows=16):
     return np.ma.masked_values(output, default_fill(np.float64), copy=False)
 
 
+def _wind_grid_direction(z, block_rows):
+    """Choose the same vertical order as interplevel before writing any rows."""
+    direction = 0
+    widest_span = 0
+    for y in range(0, z.shape[1], block_rows):
+        heights = np.ma.filled(z[:, y:y + block_rows, :].T, np.nan)
+        candidate, span = dinterp3dz_order(np.asfortranarray(heights, dtype=np.float64))
+        if span > widest_span:
+            direction, widest_span = candidate, span
+        if span == z.shape[0] - 1:
+            break
+    return direction
+
+
 def interplevel_uvw(u, v, w, z, levels, *, out=None, block_rows=16):
     """Interpolate U/V/W using the same brackets and arithmetic as interplevel.
 
@@ -93,15 +107,11 @@ def interplevel_uvw(u, v, w, z, levels, *, out=None, block_rows=16):
             raise ValueError("Output buffers must not overlap inputs")
     if any(np.may_share_memory(out[i], out[j]) for i in range(3) for j in range(i)):
         raise ValueError("Output buffers must not overlap each other")
-    direction = 0
+    ip, im = (1, 0) if _wind_grid_direction(z, block_rows) < 0 else (0, 1)
     missing = default_fill(np.float64)
     for y in range(0, z.shape[1], block_rows):
         inputs = [np.asfortranarray(np.ma.filled(a[:, y:y + block_rows, :].T, np.nan),
                                     dtype=np.float64) for a in arrays]
-        # Earlier blocks with no usable pair can only produce exact matches.
-        if direction == 0:
-            direction = dinterp3dz_direction(inputs[3])
-        ip, im = (1, 0) if direction < 0 else (0, 1)
         scratch = [np.empty(inputs[0].shape[:2] + (len(levels),), dtype=np.float64, order='F')
                    for _ in range(3)]
         dinterp3dz_uvw(*inputs, levels, *scratch, missing, ip, im)
