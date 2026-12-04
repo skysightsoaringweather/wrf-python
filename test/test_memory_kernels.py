@@ -107,6 +107,79 @@ class MemoryKernelsTest(unittest.TestCase):
             for scale, result in enumerate(interplevel_uvw(w, 2*w, 3*w, z, levels), start=1):
                 np.testing.assert_allclose(result, scale * expected)
 
+    def test_masked_heights_and_components(self):
+        shape = (3, 3, 4)
+        z = np.ma.array(np.broadcast_to(np.array([4500., 5000., 5500.])[:, None, None], shape),
+                        mask=False)
+        w = np.ma.array(np.broadcast_to(np.array([0., 17., 23.], dtype=np.float32)[:, None, None],
+                                        shape), mask=False)
+        # One row has only an exact sample, so it cannot establish vertical order.
+        z.mask[[0, 2], 0, :] = True
+        z.mask[1, 1, 0] = True
+        w.mask[1, 1, 1] = True
+        w.mask[0, 1, 2] = True
+        levels = [4750., 5000.]
+        exact = np.full(shape[1:], 17.)
+        exact[1, 0] = np.nan
+        exact[1, 1] = np.nan
+        between = np.full(shape[1:], 8.5)
+        between[0, :] = np.nan
+        between[1, :3] = np.nan
+        expected = np.stack((between, exact))
+        # A second component is valid wherever the coordinates are valid.
+        clean = expected.copy()
+        clean[:, 1, 1] = [8.5, 17.]
+        clean[0, 1, 2] = 8.5
+
+        for order in (slice(None), slice(None, None, -1)):
+            field, height = w[order], z[order]
+            result = interplevel(field, height, levels, missing=-999., meta=False)
+            np.testing.assert_array_equal(np.ma.getmaskarray(result), np.isnan(expected))
+            np.testing.assert_equal(result.filled(np.nan), expected)
+            targets = np.ma.array(np.full(shape[1:], 5000), mask=False)
+            targets.mask[2, 3] = True
+            expected_map = exact.copy()
+            expected_map[2, 3] = np.nan
+            result = interplevel(field, height, targets, missing=-999., meta=False)
+            np.testing.assert_array_equal(np.ma.getmaskarray(result), np.isnan(expected_map))
+            np.testing.assert_equal(result.filled(np.nan), expected_map)
+            for rows in (1, 16):
+                u, v, vertical = interplevel_uvw(field, field.data, field, height, levels,
+                                                  block_rows=rows)
+                np.testing.assert_equal(u, expected)
+                np.testing.assert_equal(v, clean)
+                np.testing.assert_equal(vertical, expected)
+
+    def test_masked_integer_inputs_and_target_metadata(self):
+        shape = (3, 2, 2)
+        z = np.broadcast_to(np.array([4500., 5000., 5500.])[:, None, None], shape)
+        w = np.ma.array(np.full(shape, 17, dtype=np.int16), mask=False)
+        w.mask[1, 0, 0] = True
+        for missing in (-999, np.nan, 1e30):
+            result = interplevel(w, z, 5000, meta=False, missing=missing)
+            self.assertEqual(result.dtype, w.dtype)
+            np.testing.assert_array_equal(result.mask, [[True, False], [False, False]])
+            self.assertEqual(result[0, 1], 17)
+        targets = np.ma.array([[4750, 5000], [5000, 5500]], mask=[[True, False], [False, False]])
+        from wrf import xarray_enabled
+        if xarray_enabled():
+            from xarray import DataArray
+            result = interplevel(DataArray(w, dims=("z", "y", "x")), z, targets)
+            self.assertTrue(np.isnan(result.values[0, 0]))
+            self.assertTrue(np.isnan(result.coords["level"].values[0, 0]))
+        with self.assertRaises(ValueError):
+            interplevel_uvw(z, z, z, z, np.ma.array([5000., 5500.], mask=[False, True]))
+
+    def test_top_down_crossing_precedes_lower_exact_height(self):
+        def grid(values):
+            return np.broadcast_to(np.array(values)[:, None, None], (len(values), 2, 3)).copy()
+        z, wind = grid([4500., 5000., 4600., 5400.]), grid([0., 17., 2., 4.])
+        for target in (5000., np.full((2, 3), 5000.)):
+            np.testing.assert_equal(interplevel(wind, z, target, meta=False), 3.)
+            self.assertTrue(interplevel(wind[1:2], z[1:2], target, meta=False).mask.all())
+        for result in interplevel_uvw(wind, wind, wind, z, [5000.]):
+            np.testing.assert_equal(result, 3.)
+
     def test_wind_single_level_and_rejects_overlapping_outputs(self):
         z = np.ones((1, 2, 3), dtype=np.float32)
         outputs = interplevel_uvw(z, z, z, z, [0, 1, 2])

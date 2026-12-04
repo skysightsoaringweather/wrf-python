@@ -6,7 +6,7 @@ Inputs must be nonempty float32/float64 `(level, y, x)` arrays for one grid with
 
 `wrf.interplevel_uvw(u, v, w, height, levels, out=None, block_rows=16)` shares one bracket search and double-precision interpolation weights across three collocated components. Output is a tuple of `(len(levels), y, x)` arrays, with NaNs for missing values. Supplying three writable output buffers fills them directly, including strided destinations; buffers must not overlap inputs or each other. Each component retains its dtype.
 
-The combined wind kernel follows the same top-down search as `interplevel` for reversed grids, inversions and repeated heights. Both return the native sample directly at an exact model level.
+Both interpolation APIs require at least two model levels and scan from the last vertical index toward the first. The first exact height or enclosing pair in the grid's vertical order wins. In an inversion, a pair encountered earlier can take precedence over a later exact height. An exact match reads only the selected sample. Masked heights cannot match or form a pair, and a masked wind component at a selected sample produces a missing result for that component.
 
 Regression commands:
 

@@ -63,8 +63,40 @@ SUBROUTINE DCOMPUTETK(tk, pressure, theta, nx)
 END SUBROUTINE DCOMPUTETK
 
 
+! The interpolation routines use one vertical order for the whole grid.
+! A masked endpoint or column cannot supply that order.
+INTEGER FUNCTION DINTERP3DZ_DIRECTION(zdata, nx, ny, nz) RESULT(direction)
+    USE IEEE_ARITHMETIC, ONLY : IEEE_IS_FINITE
+    IMPLICIT NONE
+    INTEGER, INTENT(IN) :: nx, ny, nz
+    REAL(KIND=8), DIMENSION(nx,ny,nz), INTENT(IN) :: zdata
+    INTEGER :: i, j, lo, hi
+
+    direction = 0
+    DO j = 1,ny
+        DO i = 1,nx
+            lo = 1
+            hi = nz
+            DO WHILE (lo < hi)
+                IF (IEEE_IS_FINITE(zdata(i,j,lo))) EXIT
+                lo = lo + 1
+            END DO
+            DO WHILE (lo < hi)
+                IF (IEEE_IS_FINITE(zdata(i,j,hi))) EXIT
+                hi = hi - 1
+            END DO
+            IF (lo < hi) THEN
+                direction = MERGE(-1, 1, zdata(i,j,lo) > zdata(i,j,hi))
+                RETURN
+            END IF
+        END DO
+    END DO
+END FUNCTION DINTERP3DZ_DIRECTION
+
+
 ! NCLFORTSTART
 SUBROUTINE DINTERP3DZ(data3d, out2d, zdata, levels, nx, ny, nz, nlev, missingval)
+    USE IEEE_ARITHMETIC, ONLY : IEEE_IS_NAN
     IMPLICIT NONE
 
     !f2py threadsafe
@@ -82,15 +114,10 @@ SUBROUTINE DINTERP3DZ(data3d, out2d, zdata, levels, nx, ny, nz, nlev, missingval
     INTEGER :: i,j,kp,ip,im,lev
     REAL(KIND=8) :: w1,w2,desiredloc
 
-    ! does vertical coordinate increase or decrease with increasing k?
-    ! set offset appropriately
+    INTEGER, EXTERNAL :: DINTERP3DZ_DIRECTION
 
-    ip = 0
-    im = 1
-    IF (zdata(1,1,1) .GT. zdata(1,1,nz)) THEN
-        ip = 1
-        im = 0
-    END IF
+    ip = MERGE(1, 0, DINTERP3DZ_DIRECTION(zdata, nx, ny, nz) < 0)
+    im = 1 - ip
 
     !$OMP PARALLEL DO COLLAPSE(3) PRIVATE(i,j,lev,kp,w1,w2,desiredloc) &
     !$OMP FIRSTPRIVATE(ip,im) SCHEDULE(runtime)
@@ -115,6 +142,7 @@ SUBROUTINE DINTERP3DZ(data3d, out2d, zdata, levels, nx, ny, nz, nlev, missingval
                         EXIT
                     END IF
                 END DO
+                IF (IEEE_IS_NAN(out2d(i,j,lev))) out2d(i,j,lev) = missingval
             END DO
         END DO
     END DO
@@ -127,6 +155,7 @@ END SUBROUTINE DINTERP3DZ
 
 ! NCLFORTSTART
 SUBROUTINE DINTERP3DZ_2DLEV(data3d, out2d, zdata, levs2d, nx, ny, nz, missingval)
+    USE IEEE_ARITHMETIC, ONLY : IEEE_IS_NAN
     IMPLICIT NONE
 
     !f2py threadsafe
@@ -144,15 +173,10 @@ SUBROUTINE DINTERP3DZ_2DLEV(data3d, out2d, zdata, levs2d, nx, ny, nz, missingval
     INTEGER :: i,j,kp,ip,im
     REAL(KIND=8) :: w1,w2,desiredloc
 
-    ! does vertical coordinate increase or decrease with increasing k?
-    ! set offset appropriately
+    INTEGER, EXTERNAL :: DINTERP3DZ_DIRECTION
 
-    ip = 0
-    im = 1
-    IF (zdata(1,1,1) .GT. zdata(1,1,nz)) THEN
-        ip = 1
-        im = 0
-    END IF
+    ip = MERGE(1, 0, DINTERP3DZ_DIRECTION(zdata, nx, ny, nz) < 0)
+    im = 1 - ip
 
     !$OMP PARALLEL DO COLLAPSE(2) PRIVATE(i,j,kp,w1,w2,desiredloc) &
     !$OMP FIRSTPRIVATE(ip,im) SCHEDULE(runtime)
@@ -176,6 +200,7 @@ SUBROUTINE DINTERP3DZ_2DLEV(data3d, out2d, zdata, levs2d, nx, ny, nz, missingval
                     EXIT
                 END IF
             END DO
+            IF (IEEE_IS_NAN(out2d(i,j))) out2d(i,j) = missingval
         END DO
     END DO
     !$OMP END PARALLEL DO

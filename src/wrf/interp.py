@@ -10,7 +10,7 @@ from .metadecorators import set_interp_metadata
 from .util import (extract_vars, is_staggered, get_id, to_np, get_iterable,
                    is_moving_domain, is_latlon_pair)
 from .py3compat import py3range
-from .interputils import get_xy, get_xy_z_params, to_xy_coords
+from .interputils import get_xy, get_xy_z_params, to_xy_coords, interplevel_targets
 from .constants import Constants, default_fill, ConversionFactors
 from wrf.g_terrain import get_terrain
 from wrf.g_geoht import get_height
@@ -98,19 +98,32 @@ def interplevel(field3d, vert, desiredlev, missing=default_fill(np.float64),
 
     """
 
-    _desiredlev = np.asarray(desiredlev)
+    _desiredlev = interplevel_targets(desiredlev)
     if _desiredlev.ndim == 0:
-        _desiredlev = np.array([desiredlev], np.float64)
+        _desiredlev = _desiredlev.reshape(1).astype(np.float64)
         levsare2d = False
     else:
         levsare2d = _desiredlev.ndim >= 2
+
+    # Keep missing results representable until the integer output mask exists.
+    field_dtype = field3d.dtype
+    integral = field_dtype.kind in "biu"
+    if integral:
+        field3d = field3d.astype(np.float64)
 
     if not levsare2d:
         result = _interpz3d(field3d, vert, _desiredlev, missing)
     else:
         result = _interpz3d_lev2d(field3d, vert, _desiredlev, missing)
 
-    masked = ma.masked_values(result, missing)
+    if np.isnan(missing):
+        masked = ma.array(result, mask=np.isnan(result), fill_value=missing)
+    else:
+        masked = ma.masked_values(result, missing)
+    if integral:
+        bounds = (0, 1) if field_dtype.kind == "b" else (np.iinfo(field_dtype).min, np.iinfo(field_dtype).max)
+        fill = missing if bounds[0] <= missing <= bounds[1] else default_fill(field_dtype)
+        masked = ma.array(masked.filled(0).astype(field_dtype), mask=masked.mask, fill_value=fill)
 
     if not meta:
         if squeeze:

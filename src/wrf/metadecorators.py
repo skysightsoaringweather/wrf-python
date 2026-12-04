@@ -13,7 +13,7 @@ from .util import (extract_vars, either, from_args, arg_location,
                    is_moving_domain, is_latlon_pair)
 from .coordpair import CoordPair
 from .py3compat import viewkeys, viewitems, py3range
-from .interputils import get_xy_z_params, get_xy, to_xy_coords
+from .interputils import get_xy_z_params, get_xy, to_xy_coords, interplevel_targets
 from .config import xarray_enabled
 
 if xarray_enabled():
@@ -794,7 +794,7 @@ def _set_horiz_meta(wrapped, instance, args, kwargs):
     field3d = argvars["field3d"]
     z = argvars["vert"]
     desiredlev = argvars["desiredlev"]
-    _desiredlev = np.asarray(desiredlev)
+    _desiredlev = interplevel_targets(desiredlev)
     missingval = argvars["missing"]
     squeeze = argvars["squeeze"]
 
@@ -829,7 +829,7 @@ def _set_horiz_meta(wrapped, instance, args, kwargs):
         if not levsare2d:
             outdimnames.insert(-2, "level")
             if _desiredlev.ndim == 0:
-                outcoords["level"] = [desiredlev]
+                outcoords["level"] = _desiredlev.reshape(1)
             else:
                 outcoords["level"] = _desiredlev
         else:

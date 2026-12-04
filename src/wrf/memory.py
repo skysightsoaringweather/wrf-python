@@ -5,7 +5,7 @@ import threading
 
 import numpy as np
 
-from ._wrffortran import dcapemax3d, dinterp3dz_uvw
+from ._wrffortran import dcapemax3d, dinterp3dz_direction, dinterp3dz_uvw
 from .constants import Constants, default_fill
 from .extension import DiagnosticError
 from .util import psafilepath, npbytes_to_str
@@ -19,7 +19,7 @@ def _volumes(arrays, block_rows):
     block_rows = operator.index(block_rows)
     if block_rows < 1:
         raise ValueError("block_rows must be positive")
-    arrays = [np.asarray(a) for a in arrays]
+    arrays = [np.asanyarray(a) for a in arrays]
     if arrays[0].ndim != 3 or any(n == 0 for n in arrays[0].shape):
         raise ValueError("Expected nonempty (level, y, x) arrays")
     if any(a.shape != arrays[0].shape for a in arrays):
@@ -72,12 +72,13 @@ def interplevel_uvw(u, v, w, z, levels, *, out=None, block_rows=16):
     Inputs are single (level, y, x) grids. Result buffers have shape
     (len(levels), y, x) and each wind component's dtype. Optional caller-owned
     buffers avoid copying complete profiles. Missing results are NaN, matching
-    a filled interplevel result. The top-down search returns a native sample
-    at an exact model level and uses float64 weights between levels.
+    a filled interplevel result. Columns need at least two model levels.
+    Searching from the last index down, the first exact sample or enclosing
+    pair wins. A selected component mask produces NaN for that component.
     """
     arrays, block_rows = _volumes((u, v, w, z), block_rows)
     u, v, w, z = arrays
-    levels = np.asarray(levels, dtype=np.float64)
+    levels = np.ma.asarray(levels, dtype=np.float64).filled(np.nan)
     if levels.ndim != 1 or not levels.size or not np.isfinite(levels).all():
         raise ValueError("Expected nonempty finite 1D levels")
     shape = (len(levels),) + z.shape[1:]
@@ -92,10 +93,15 @@ def interplevel_uvw(u, v, w, z, levels, *, out=None, block_rows=16):
             raise ValueError("Output buffers must not overlap inputs")
     if any(np.may_share_memory(out[i], out[j]) for i in range(3) for j in range(i)):
         raise ValueError("Output buffers must not overlap each other")
-    ip, im = (1, 0) if z[0, 0, 0] > z[-1, 0, 0] else (0, 1)
+    direction = 0
     missing = default_fill(np.float64)
     for y in range(0, z.shape[1], block_rows):
-        inputs = [np.asfortranarray(a[:, y:y + block_rows, :].T, dtype=np.float64) for a in arrays]
+        inputs = [np.asfortranarray(np.ma.filled(a[:, y:y + block_rows, :].T, np.nan),
+                                    dtype=np.float64) for a in arrays]
+        # Earlier blocks with no usable pair can only produce exact matches.
+        if direction == 0:
+            direction = dinterp3dz_direction(inputs[3])
+        ip, im = (1, 0) if direction < 0 else (0, 1)
         scratch = [np.empty(inputs[0].shape[:2] + (len(levels),), dtype=np.float64, order='F')
                    for _ in range(3)]
         dinterp3dz_uvw(*inputs, levels, *scratch, missing, ip, im)

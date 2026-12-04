@@ -90,9 +90,9 @@ def _interpz3d(field3d, z, desiredloc, missingval, outview=None):
         outshape = field3d.shape[0:2] + desiredloc.shape
         outview = np.empty(outshape, np.float64, order="F")
 
-    result = dinterp3dz(field3d,
+    result = dinterp3dz(np.ma.filled(field3d, np.nan),
                         outview,
-                        z,
+                        np.ma.filled(z, np.nan),
                         desiredloc,
                         missingval)
     return result
@@ -111,9 +111,9 @@ def _interpz3d_lev2d(field3d, z, lev2d, missingval, outview=None):
     if outview is None:
         outview = np.empty(field3d.shape[0:2], np.float64, order="F")
 
-    result = dinterp3dz_2dlev(field3d,
+    result = dinterp3dz_2dlev(np.ma.filled(field3d, np.nan),
                               outview,
-                              z,
+                              np.ma.filled(z, np.nan),
                               lev2d,
                               missingval)
     return result

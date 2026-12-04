@@ -12,6 +12,13 @@ from .latlonutils import _ll_to_xy
 from .util import pairs_to_latlon
 
 
+def interplevel_targets(levels):
+    """Represent masked target heights as NaN, including integer level maps."""
+    if np.ma.isMaskedArray(levels) and np.ma.is_masked(levels):
+        return levels.astype(np.float64).filled(np.nan)
+    return np.asarray(levels)
+
+
 def to_positive_idxs(shape, coord):
     """Return the positive index values.
 
