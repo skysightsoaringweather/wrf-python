@@ -5,7 +5,7 @@ import threading
 
 import numpy as np
 
-from ._wrffortran import dcapemax3d, dinterp3dz_uvw
+from ._wrffortran import dcapecinmax3d, dcapemax3d, dinterp3dz_uvw
 from .constants import Constants, default_fill
 from .extension import DiagnosticError
 from .util import psafilepath, npbytes_to_str
@@ -29,6 +29,32 @@ def _volumes(arrays, block_rows):
     return arrays, block_rows
 
 
+def _cape_max(fields, block_rows, kernel, count):
+    if any(np.ma.is_masked(a) for a in fields):
+        raise ValueError("CAPE inputs must contain no NaNs or missing values")
+    arrays, block_rows = _volumes(fields, block_rows)
+    p = arrays[0]
+    reverse = p[0, 0, 0] > p[-1, 0, 0]
+    vertical = slice(None, None, -1) if reverse else slice(None)
+    outputs = [np.empty(p.shape[1:], dtype=p.dtype) for _ in range(count)]
+    for y in range(0, p.shape[1], block_rows):
+        inputs = [np.asfortranarray(a[vertical, y:y + block_rows, :].T, dtype=np.float64)
+                  for a in arrays]
+        if any(not np.isfinite(a).all() for a in inputs):
+            raise ValueError("CAPE inputs must contain no NaNs or missing values")
+        shape = inputs[0].shape[:2] + (1,)
+        results = [np.empty(shape, dtype=np.float64, order='F') for _ in range(count)]
+        errstat = np.array(0, dtype=np.int32)
+        errmsg = np.zeros(Constants.ERRLEN, 'c')
+        with _cape_lock:
+            kernel(*inputs, *results, default_fill(np.float64), psafilepath(), errstat, errmsg)
+        if int(errstat):
+            raise DiagnosticError(''.join(npbytes_to_str(errmsg)).strip())
+        for output, result in zip(outputs, results):
+            output[y:y + block_rows] = result[:, :, 0].T
+    return tuple(np.ma.masked_values(a, default_fill(np.float64), copy=False) for a in outputs)
+
+
 def cape_3d_max(pres_hpa, tkel, qv, height, *, block_rows=16):
     """Return max(cape_3d(..., meta=False)[0], axis=0) with bounded scratch.
 
@@ -41,29 +67,18 @@ def cape_3d_max(pres_hpa, tkel, qv, height, *, block_rows=16):
     all-parcel 3D calculation, so this API requires only its four dependencies.
     The original cape_3d and cape_2d APIs are unchanged.
     """
-    fields = (pres_hpa, tkel, qv, height)
-    if any(np.ma.is_masked(a) for a in fields):
-        raise ValueError("CAPE inputs must contain no NaNs or missing values")
-    arrays, block_rows = _volumes(fields, block_rows)
-    p = arrays[0]
-    reverse = p[0, 0, 0] > p[-1, 0, 0]
-    vertical = slice(None, None, -1) if reverse else slice(None)
-    output = np.empty(p.shape[1:], dtype=p.dtype)
-    for y in range(0, p.shape[1], block_rows):
-        inputs = [np.asfortranarray(a[vertical, y:y + block_rows, :].T, dtype=np.float64)
-                  for a in arrays]
-        if any(not np.isfinite(a).all() for a in inputs):
-            raise ValueError("CAPE inputs must contain no NaNs or missing values")
-        shape = inputs[0].shape[:2] + (1,)
-        cape = np.empty(shape, dtype=np.float64, order='F')
-        errstat = np.array(0, dtype=np.int32)
-        errmsg = np.zeros(Constants.ERRLEN, 'c')
-        with _cape_lock:
-            dcapemax3d(*inputs, cape, default_fill(np.float64), psafilepath(), errstat, errmsg)
-        if int(errstat):
-            raise DiagnosticError(''.join(npbytes_to_str(errmsg)).strip())
-        output[y:y + block_rows] = cape[:, :, 0].T
-    return np.ma.masked_values(output, default_fill(np.float64), copy=False)
+    return _cape_max((pres_hpa, tkel, qv, height), block_rows, dcapemax3d, 1)[0]
+
+
+def cape_cin_3d_max(pres_hpa, tkel, qv, height, *, block_rows=16):
+    """Return cape_3d_max and the CIN of the parcel that sets that maximum.
+
+    The CIN equals the cape_3d CIN at the level of maximum CAPE, including its
+    conventions: zero when only the top parcel is valid, and missing when the
+    maximum CAPE is below 100 J/kg. Equal maxima resolve to the highest parcel.
+    Inputs, dtype, masking and memory use are as for cape_3d_max.
+    """
+    return _cape_max((pres_hpa, tkel, qv, height), block_rows, dcapecinmax3d, 2)
 
 
 def interplevel_uvw(u, v, w, z, levels, *, out=None, block_rows=16):
