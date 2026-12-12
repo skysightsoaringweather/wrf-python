@@ -3,7 +3,8 @@ from pathlib import Path
 import unittest
 
 import numpy as np
-from wrf import cape_3d, cape_3d_max, interplevel, interplevel_uvw, omp_get_max_threads, omp_set_num_threads
+from wrf import (cape_3d, cape_3d_max, cape_cin_3d_max, interplevel, interplevel_uvw, omp_get_max_threads,
+                 omp_set_num_threads)
 
 
 class MemoryKernelsTest(unittest.TestCase):
@@ -19,11 +20,23 @@ class MemoryKernelsTest(unittest.TestCase):
         omp_set_num_threads(self.threads)
 
     def check_cape(self, fields, rows):
-        expected = np.max(cape_3d(*fields, True, meta=False)[0], axis=0)
+        cape, cin = (np.ma.asarray(a) for a in cape_3d(*fields, True, meta=False))
+        expected = np.max(cape, axis=0)
         actual = cape_3d_max(*fields[:4], block_rows=rows)
         self.assertEqual(actual.dtype, expected.dtype)
         np.testing.assert_array_equal(actual.mask, expected.mask)
         np.testing.assert_array_equal(actual.data, expected.data)
+        # CIN belongs to the parcel that sets the maximum; equal maxima resolve to the highest parcel.
+        top_first = slice(None) if fields[0][0, 0, 0] < fields[0][-1, 0, 0] else slice(None, None, -1)
+        level = np.ma.argmax(cape[top_first], axis=0)
+        expected_cin = cin[top_first][(level, *np.indices(level.shape))]
+        with_cin, actual_cin = cape_cin_3d_max(*fields[:4], block_rows=rows)
+        np.testing.assert_array_equal(with_cin.mask, actual.mask)
+        np.testing.assert_array_equal(with_cin.data, actual.data)
+        self.assertEqual(actual_cin.dtype, expected_cin.dtype)
+        np.testing.assert_array_equal(np.ma.getmaskarray(actual_cin), np.ma.getmaskarray(expected_cin))
+        np.testing.assert_array_equal(actual_cin.filled(-1), expected_cin.filled(-1))
+        return actual_cin
 
     def test_cape_real_columns_precision_order_strides_and_threads(self):
         for threads in (1, 4):
@@ -36,7 +49,10 @@ class MemoryKernelsTest(unittest.TestCase):
                             view = [a[..., ::-1] for a in fields]
                             if reverse:
                                 view[:4] = [a[::-1] for a in view[:4]]
-                            self.check_cape(view, rows)
+                            cin = self.check_cape(view, rows)
+                            # The fixture covers valid and missing (small-CAPE) inhibition.
+                            self.assertTrue(np.ma.getmaskarray(cin).any())
+                            self.assertFalse(np.ma.getmaskarray(cin).all())
 
     def test_cape_short_dry_saturated_low_pressure_columns(self):
         for n in (1, 2, 3, 20):
@@ -46,6 +62,25 @@ class MemoryKernelsTest(unittest.TestCase):
                 t = np.clip(300 - z*.006, 195, 310)
                 q = np.full_like(p, moisture)
                 self.check_cape([p, t, q, z, z[0], p[0]], 2)
+
+    def test_cape_cin_capped_columns(self):
+        # A moist mixed layer under a warm nose: the maximum-CAPE parcel has real inhibition.
+        p = np.linspace(1000, 100, 40)
+        z = 44330*(1 - (p/1013.25)**.1903)
+        q = np.where(z < 1500, .014, .014*np.exp(-(z - 1500)/2500))
+        for cap, minimum in ((0., None), (4., 5.), (6., 10.)):
+            t = 303 - .0098*np.minimum(z, 1500) - .007*np.clip(z - 1500, 0, None)
+            t = np.maximum(t + cap*np.exp(-((z - 1800)/400)**2), 210)
+            for reverse in (False, True):
+                with self.subTest(cap=cap, reverse=reverse):
+                    fields = [np.broadcast_to(a[:, None, None], (p.size, 2, 3)).copy() for a in (p, t, q, z)]
+                    if reverse:
+                        fields = [a[::-1] for a in fields]
+                    surface = slice(-1, None) if reverse else slice(0, 1)
+                    cin = self.check_cape([*fields, fields[3][surface][0], fields[0][surface][0]], 2)
+                    self.assertFalse(np.ma.getmaskarray(cin).any())
+                    if minimum is not None:
+                        self.assertTrue((cin > minimum).all())
 
     def test_cape_rejects_unsupported_inputs(self):
         fields = [a.astype(np.float32) for a in self.inputs[:4]]
@@ -58,6 +93,8 @@ class MemoryKernelsTest(unittest.TestCase):
         with self.assertRaises(ValueError): cape_3d_max(masked, *fields[1:])
         with self.assertRaises(ValueError): cape_3d_max(fields[0][:-1], *fields[1:])
         with self.assertRaises(ValueError): cape_3d_max(*(a[0] for a in fields))
+        with self.assertRaises(ValueError): cape_cin_3d_max(invalid, *fields[1:])
+        with self.assertRaises(ValueError): cape_cin_3d_max(*fields, block_rows=0)
 
     def test_wind_preserves_brackets_missing_values_and_precision(self):
         rng = np.random.default_rng(22)

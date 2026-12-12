@@ -308,6 +308,24 @@ SUBROUTINE DCAPEMAX3D(prs,tmk,qvp,ght,cape,cmsg,mix,mjy,mkzh,psafile,errstat,err
                          cmsg,mix,mjy,mkzh,1,psafile,errstat,errmsg,1,1)
 END SUBROUTINE DCAPEMAX3D
 
+! As DCAPEMAX3D, also returning the CIN of the parcel that sets the maximum.
+SUBROUTINE DCAPECINMAX3D(prs,tmk,qvp,ght,cape,cin,cmsg,mix,mjy,mkzh,psafile,errstat,errmsg)
+    IMPLICIT NONE
+    !f2py threadsafe
+    !f2py intent(in,out) :: cape, cin
+    INTEGER, INTENT(IN) :: mix,mjy,mkzh
+    REAL(KIND=8), DIMENSION(mix,mjy,mkzh), INTENT(IN) :: prs,tmk,qvp,ght
+    REAL(KIND=8), DIMENSION(mix,mjy,1), INTENT(OUT) :: cape,cin
+    REAL(KIND=8), DIMENSION(mix,mjy) :: unused_surface
+    REAL(KIND=8), INTENT(IN) :: cmsg
+    CHARACTER(LEN=*), INTENT(IN) :: psafile
+    INTEGER, INTENT(INOUT) :: errstat
+    CHARACTER(LEN=*), INTENT(INOUT) :: errmsg
+    unused_surface = 0.D0
+    CALL DCAPECALC3D_CORE(prs,tmk,qvp,ght,unused_surface,unused_surface,cape,cin, &
+                         cmsg,mix,mjy,mkzh,1,psafile,errstat,errmsg,1,1)
+END SUBROUTINE DCAPECINMAX3D
+
 SUBROUTINE DCAPECALC3D_CORE(prs,tmk,qvp,ght,ter,sfp,cape,cin,&
             cmsg,mix,mjy,mkzh,ter_follow,&
             psafile, errstat, errmsg, nout, maximum_only)
@@ -619,7 +637,14 @@ SUBROUTINE DCAPECALC3D_CORE(prs,tmk,qvp,ght,ter,sfp,cape,cin,&
                     ! The top parcel is the valid legacy zero. Missing parcels
                     ! are skipped above. Float rounding is monotone, so casting
                     ! this maximum equals reducing the cast parcel results.
-                    cape(i,j,1) = MAX(cape(i,j,1), MAX(benaccum(kel)-benamin, 0.1D0))
+                    ! CIN follows the parcel that sets the maximum, with the
+                    ! full volume's small-CAPE missing rule. Ties keep the
+                    ! highest parcel.
+                    IF (MAX(benaccum(kel)-benamin, 0.1D0) .GT. cape(i,j,1)) THEN
+                        cape(i,j,1) = MAX(benaccum(kel)-benamin, 0.1D0)
+                        cin(i,j,1) = MAX(-benamin, 0.1D0)
+                        IF (cape(i,j,1) .LT. 100.D0) cin(i,j,1) = cmsg
+                    END IF
                 ELSE
                     cape(i,j,kpar) = MAX(benaccum(kel)-benamin, 0.1D0)
                     cin(i,j,kpar) = MAX(-benamin, 0.1D0)
